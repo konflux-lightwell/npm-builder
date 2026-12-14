@@ -416,6 +416,64 @@ else
 fi
 rm -rf "${work}"
 
+# --- platform sub-package: one CycloneDX per tarball -------------------------
+# One manifest builds a main package plus a platform package under a different
+# name (@lightwell/...). collect-npm-package-outputs flattens the per-package
+# output dir into ARTIFACT_ROOT, so the platform tarball sits in an @lightwell/
+# subdirectory with no package-specific parent.
+platform_fixture() {
+    local work="$1" platform_purl="${2:-pkg:npm/%40lightwell/pkg-linux-x64-gnu@1.0.0}"
+    mkdir -p "${work}/source/packages/@scope/pkg/1.0.0" "${work}/artifact/@lightwell"
+    jq -n '{name:"@scope/pkg",version:"1.0.0",stream:"validated",upstream:{version:"1.0.0"},source:{url:"https://example.test/x.git",ref:"1.0.0"}}' \
+        > "${work}/source/packages/@scope/pkg/1.0.0/manifest.json"
+    make_tarball "${work}/artifact/pkg-1.0.0.tgz" "@scope/pkg" "1.0.0" \
+        "pkg:npm/%40scope/pkg@1.0.0"
+    make_tarball "${work}/artifact/@lightwell/pkg-linux-x64-gnu-1.0.0.tgz" \
+        "@lightwell/pkg-linux-x64-gnu" "1.0.0" "${platform_purl}"
+    printf '%s\n' "packages/@scope/pkg/1.0.0" > "${work}/built.txt"
+}
+
+# Known failure until generate-npm-cdx handles platform tarballs. Strict: once
+# the run succeeds this guard fails, so remove it together with the fix.
+platform_xfail=1
+
+work="$(mktemp -d)"
+platform_fixture "${work}"
+if run_case "${work}" >/dev/null 2>&1; then
+    [[ "${platform_xfail}" -eq 0 ]] \
+        || die "platform sub-package now passes: remove platform_xfail guard"
+    docs="$(find "${work}/cdx" -name '*.bom.json' | wc -l | tr -d ' ')"
+    names="$(jq -r '.components[0].name' "${work}/cdx/"*.bom.json | LC_ALL=C sort | paste -sd, -)"
+    [[ "${docs}" == "2" ]] || die "platform: expected 2 documents, got ${docs}"
+    [[ "${names}" == "@lightwell/pkg-linux-x64-gnu,@scope/pkg" ]] \
+        || die "platform: component names ${names}"
+    for doc in "${work}/cdx/"*.bom.json; do
+        # Pending final decision: platform packages point at the main upstream.
+        ancestor="$(jq -r '.components[0].pedigree.ancestors[0].purl' "${doc}")"
+        [[ "${ancestor}" == "pkg:npm/%40scope/pkg@1.0.0" ]] \
+            || die "platform: ancestor ${ancestor} in ${doc}"
+        assert_subject_shape "${doc}"
+    done
+    platform_doc="$(grep -l '"@lightwell/pkg-linux-x64-gnu"' "${work}/cdx/"*.bom.json | head -1)"
+    assert_hashes "${platform_doc}" "${work}/artifact/@lightwell/pkg-linux-x64-gnu-1.0.0.tgz"
+    pass "platform sub-package gets its own CycloneDX"
+elif [[ "${platform_xfail}" -eq 1 ]]; then
+    pass "XFAIL: platform sub-package CycloneDX not generated yet"
+else
+    die "platform sub-package generate-npm-cdx failed"
+fi
+rm -rf "${work}"
+
+# --- platform sub-package with mismatched SPDX identity fails ---
+work="$(mktemp -d)"
+platform_fixture "${work}" "pkg:npm/%40lightwell/pkg-linux-x64-gnu@9.9.9"
+if run_case "${work}" >/dev/null 2>&1; then
+    die "platform SPDX mismatch should fail"
+else
+    pass "platform SPDX identity mismatch fails"
+fi
+rm -rf "${work}"
+
 if [[ "${fail}" -ne 0 ]]; then
     echo "generate-npm-cdx tests failed" >&2
     exit 1
