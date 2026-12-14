@@ -331,6 +331,9 @@ def build_document():
     upstream = _env("CDX_UPSTREAM_VERSION")
     base_purl = _env("CDX_BASE_PURL")
     ancestor_purl = _env("CDX_ANCESTOR_PURL")
+    # Platform packages are named differently from the upstream they derive
+    # from; default to the component name for single-package builds.
+    ancestor_name = os.environ.get("CDX_ANCESTOR_NAME") or name
     repository_url = _env("CDX_REPOSITORY_URL")
     stream = _env("CDX_STREAM")
     tgz_path = _env("CDX_TGZ")
@@ -351,12 +354,12 @@ def build_document():
         base_purl,
         urllib.parse.quote(repository_url, safe=""),
     )
-    notes = _STREAM_NOTES[stream].format(name=name, upstream=upstream)
+    notes = _STREAM_NOTES[stream].format(name=ancestor_name, upstream=upstream)
     # No bom-ref on the ancestor: validated builds reuse the subject version,
     # and CycloneDX requires bom-ref uniqueness across the whole document.
     ancestor = {
         "type": "library",
-        "name": name,
+        "name": ancestor_name,
         "version": upstream,
         "purl": ancestor_purl,
     }

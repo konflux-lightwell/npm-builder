@@ -219,7 +219,15 @@ while IFS= read -r pkg; do
         echo "[generate-npm-cdx] ${pkg} ${stream} fixes: ${vuln_ids//$'\n'/, }"
     fi
 
-    ancestor_purl="$(npm_sbom_purl "${manifest_name}" "${upstream_version}")"
+    # The collected artifact tree is flat, so tarballs are tied to their
+    # manifest by name: its own plus the outputs[] platform packages.
+    output_names="$(jq -r '[.name] + [.outputs[]? | .pulp_name // empty] | unique | .[]' "${manifest}")"
+
+    # Every output, platform packages included, descends from the main upstream.
+    # TODO: open decision. A platform package has no upstream counterpart with
+    # this name, so pointing at the main package is provisional.
+    ancestor_name="${manifest_name}"
+    ancestor_purl="$(npm_sbom_purl "${ancestor_name}" "${upstream_version}")"
     matched=0
     while IFS= read -r tgz; do
         [[ -n "${tgz}" ]] || continue
@@ -227,7 +235,7 @@ while IFS= read -r pkg; do
         [[ -n "${pkg_json}" ]] || continue
         packed_name="$(jq -r '.name // empty' <<<"${pkg_json}")"
         packed_version="$(jq -r '.version // empty' <<<"${pkg_json}")"
-        if [[ "${packed_name}" != "${manifest_name}" ]]; then
+        if ! grep -Fxq -- "${packed_name}" <<<"${output_names}"; then
             continue
         fi
         if [[ -z "${packed_version}" ]]; then
@@ -272,6 +280,7 @@ while IFS= read -r pkg; do
         CDX_NAME="${packed_name}" \
         CDX_VERSION="${packed_version}" \
         CDX_UPSTREAM_VERSION="${upstream_version}" \
+        CDX_ANCESTOR_NAME="${ancestor_name}" \
         CDX_BASE_PURL="${base_purl}" \
         CDX_ANCESTOR_PURL="${ancestor_purl}" \
         CDX_REPOSITORY_URL="${SBOM_REPOSITORY_URL}" \

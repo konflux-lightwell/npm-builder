@@ -424,8 +424,17 @@ rm -rf "${work}"
 platform_fixture() {
     local work="$1" platform_purl="${2:-pkg:npm/%40lightwell/pkg-linux-x64-gnu@1.0.0}"
     mkdir -p "${work}/source/packages/@scope/pkg/1.0.0" "${work}/artifact/@lightwell"
-    jq -n '{name:"@scope/pkg",version:"1.0.0",stream:"validated",upstream:{version:"1.0.0"},source:{url:"https://example.test/x.git",ref:"1.0.0"}}' \
-        > "${work}/source/packages/@scope/pkg/1.0.0/manifest.json"
+    jq -n '{
+      name: "@scope/pkg", version: "1.0.0", stream: "validated",
+      upstream: {version: "1.0.0"},
+      source: {url: "https://example.test/x.git", ref: "1.0.0"},
+      outputs: [
+        {id: "main", type: "npm-package", path: "out/pkg-1.0.0.tgz", pulp_name: "@scope/pkg"},
+        {id: "linux-x64-binary", type: "tl-platform-package",
+         path: "out/@lightwell/pkg-linux-x64-gnu-1.0.0.tgz",
+         pulp_name: "@lightwell/pkg-linux-x64-gnu"}
+      ]
+    }' > "${work}/source/packages/@scope/pkg/1.0.0/manifest.json"
     make_tarball "${work}/artifact/pkg-1.0.0.tgz" "@scope/pkg" "1.0.0" \
         "pkg:npm/%40scope/pkg@1.0.0"
     make_tarball "${work}/artifact/@lightwell/pkg-linux-x64-gnu-1.0.0.tgz" \
@@ -433,15 +442,9 @@ platform_fixture() {
     printf '%s\n' "packages/@scope/pkg/1.0.0" > "${work}/built.txt"
 }
 
-# Known failure until generate-npm-cdx handles platform tarballs. Strict: once
-# the run succeeds this guard fails, so remove it together with the fix.
-platform_xfail=1
-
 work="$(mktemp -d)"
 platform_fixture "${work}"
 if run_case "${work}" >/dev/null 2>&1; then
-    [[ "${platform_xfail}" -eq 0 ]] \
-        || die "platform sub-package now passes: remove platform_xfail guard"
     docs="$(find "${work}/cdx" -name '*.bom.json' | wc -l | tr -d ' ')"
     names="$(jq -r '.components[0].name' "${work}/cdx/"*.bom.json | LC_ALL=C sort | paste -sd, -)"
     [[ "${docs}" == "2" ]] || die "platform: expected 2 documents, got ${docs}"
@@ -457,10 +460,20 @@ if run_case "${work}" >/dev/null 2>&1; then
     platform_doc="$(grep -l '"@lightwell/pkg-linux-x64-gnu"' "${work}/cdx/"*.bom.json | head -1)"
     assert_hashes "${platform_doc}" "${work}/artifact/@lightwell/pkg-linux-x64-gnu-1.0.0.tgz"
     pass "platform sub-package gets its own CycloneDX"
-elif [[ "${platform_xfail}" -eq 1 ]]; then
-    pass "XFAIL: platform sub-package CycloneDX not generated yet"
 else
     die "platform sub-package generate-npm-cdx failed"
+fi
+rm -rf "${work}"
+
+# --- a tarball no manifest declares is not claimed ---
+work="$(mktemp -d)"
+platform_fixture "${work}"
+make_tarball "${work}/artifact/@lightwell/stray-1.0.0.tgz" "@lightwell/stray" "1.0.0" \
+    "pkg:npm/%40lightwell/stray@1.0.0"
+if run_case "${work}" >/dev/null 2>&1; then
+    die "undeclared tarball should fail the count guard"
+else
+    pass "undeclared tarball is not claimed by any manifest"
 fi
 rm -rf "${work}"
 
